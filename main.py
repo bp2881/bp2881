@@ -1,330 +1,319 @@
+import datetime as dt
+import html
+import os
 import requests
-import matplotlib.pyplot as plt
-import seaborn as sns
-from os import getenv
 from dotenv import load_dotenv
-import numpy as np
-from matplotlib.patches import FancyBboxPatch
-
-# Set style
-plt.style.use('default')
 
 load_dotenv()
-USERNAME = getenv("GITHUB_USER")
-TOKEN = getenv("GITHUB_TOKEN") 
-EXCLUDE = ["JavaScript", "Hack"]  
-MERGE = {"CMake": "C++", "Makefile": "C++"}  
+
+USERNAME = os.getenv("GITHUB_USER", "bp2881")
+TOKEN = os.getenv("GITHUB_TOKEN")
+
+# Filter out boilerplate/markup so your systems + ML stack stands out
+EXCLUDE = {"HTML", "CSS", "JavaScript", "Hack", "PHP", "Jupyter Notebook"}
+MERGE = {"CMake": "C++", "Makefile": "C++"}
 TOP_N = 8
 
-# Language color mapping for popular languages
 LANG_COLORS = {
-    'Python': '#3776ab',
-    'JavaScript': '#f1e05a',
-    'C++': '#f34b7d',
-    'C': '#555555',
-    'PHP': '#4f5d95',
-    'HTML': '#e34c26',
-    'CSS': '#563d7c',
-    'Shell': '#89e051',
-    'R': '#198ce7',
-    'TypeScript': '#2b7489',
-    'Java': '#b07219',
-    'Go': '#00ADD8',
-    'Rust': '#dea584',
+    "Python": "#3572A5",
+    "C++": "#f34b7d",
+    "C": "#555555",
+    "Rust": "#dea584",
+    "P4": "#7055b5",
+    "Shell": "#89e051",
+    "Java": "#b07219",
+    "Go": "#00ADD8",
+    "TypeScript": "#3178c6",
+    "JavaScript": "#f1e05a",
+    "PHP": "#4F5D95",
+    "Jupyter Notebook": "#DA5B0B",
+    "CUDA": "#3A4E3A",
 }
 
-def get_language_color(lang, index):
-    if lang in LANG_COLORS:
-        return LANG_COLORS[lang]
-    else:
-        colors = sns.color_palette("husl", TOP_N)
-        return colors[index % len(colors)]
+THEMES = {
+    "dark": {
+        "bg": "#0d1117",
+        "surface": "#161b22",
+        "border": "#30363d",
+        "divider": "#21262d",
+        "text": "#e6edf3",
+        "muted": "#8b949e",
+        "accent": "#58a6ff",
+        "bar_empty": "#21262d",
+    },
+    "light": {
+        "bg": "#ffffff",
+        "surface": "#f6f8fa",
+        "border": "#d0d7de",
+        "divider": "#eaeef2",
+        "text": "#1f2328",
+        "muted": "#656d76",
+        "accent": "#0969da",
+        "bar_empty": "#eaeef2",
+    },
+}
 
-# Fetch repositories
-repos_url = f"https://api.github.com/users/{USERNAME}/repos"
-headers = {"Authorization": f"token {TOKEN}"}
-repos = requests.get(repos_url, headers=headers).json()
 
-lang_stats = {}
-for repo in repos:
-    langs = requests.get(repo["languages_url"], headers=headers).json()
-    for lang, bytes_of_code in langs.items():
-        if lang in EXCLUDE:
+def get_headers():
+    headers = {"Accept": "application/vnd.github+json"}
+    if TOKEN:
+        headers["Authorization"] = f"Bearer {TOKEN}"
+    return headers
+
+
+def fetch_all_repos(username, headers):
+    repos = []
+    page = 1
+    while True:
+        r = requests.get(
+            f"https://api.github.com/users/{username}/repos",
+            headers=headers,
+            params={"per_page": 100, "page": page, "type": "owner"},
+            timeout=20,
+        )
+        r.raise_for_status()
+        batch = r.json()
+        if not batch:
+            break
+        repos.extend(batch)
+        if len(batch) < 100:
+            break
+        page += 1
+    return [repo for repo in repos if not repo.get("fork") and not repo.get("archived")]
+
+
+def fetch_language_stats(repos, headers):
+    lang_bytes = {}
+    for repo in repos:
+        r = requests.get(repo["languages_url"], headers=headers, timeout=20)
+        if r.status_code != 200:
             continue
-        #lang = MERGE.get(lang, lang)  
-        lang_stats[lang] = lang_stats.get(lang, 0) + bytes_of_code
+        for lang, size in r.json().items():
+            lang = MERGE.get(lang, lang)
+            if lang in EXCLUDE:
+                continue
+            lang_bytes[lang] = lang_bytes.get(lang, 0) + size
 
-sorted_langs = sorted(lang_stats.items(), key=lambda x: x[1], reverse=True)[:TOP_N]
-
-labels = [lang for lang, _ in sorted_langs]
-sizes = [val for _, val in sorted_langs]
-
-total = sum(sizes)
-percentages = [round((s / total) * 100, 2) for s in sizes]
-
-# Create figure with Material Dark theme
-fig, ax = plt.subplots(figsize=(14, 8), dpi=100)
-
-# GitHub dark theme colors
-bg_color = '#0d1117'  # GitHub dark background
-surface_color = '#161b22'  # GitHub surface color
-text_primary = '#e6edf3'
-text_secondary = '#7d8590'
-
-fig.patch.set_facecolor(bg_color)
-ax.set_facecolor(bg_color)
-
-colors = [get_language_color(lang, i) for i, lang in enumerate(labels)]
-
-bar_height = 0.65
-max_percentage = max(percentages)
-
-for idx, (label, percentage, color) in enumerate(zip(labels[::-1], percentages[::-1], colors[::-1])):
-    y_pos = idx
-    
-    # Main bar - no shadows
-    bar = FancyBboxPatch(
-        (0, y_pos - bar_height/2),
-        percentage,
-        bar_height,
-        boxstyle="round,pad=0.01",
-        facecolor=color,
-        edgecolor='none',
-        alpha=0.9,
-        zorder=2
-    )
-    ax.add_patch(bar)
-    
-    # Percentage text
-    text_color = 'white' if percentage > 15 else text_primary
-    text_x = percentage - 1.5 if percentage > 15 else percentage + 1.5
-    text_ha = 'right' if percentage > 15 else 'left'
-    
-    ax.text(text_x, y_pos, f'{percentage:.1f}%',
-            va='center', ha=text_ha, fontsize=12, fontweight='500',
-            color=text_color, zorder=3)
-
-ax.set_xlim(-1, max_percentage * 1.12)
-ax.set_ylim(-0.8, len(labels) - 0.2)
-
-if max_percentage <= 20:
-    tick_interval = 5
-elif max_percentage <= 50:
-    tick_interval = 10
-else:
-    tick_interval = 20
-
-xticks = np.arange(0, max_percentage * 1.12, tick_interval)
-ax.set_xticks(xticks)
-ax.set_xticklabels([f'{int(x)}%' for x in xticks], 
-                    fontsize=10, color=text_secondary)
-ax.set_yticks(range(len(labels)))
-ax.set_yticklabels(labels[::-1], fontsize=12, fontweight='500', color=text_primary)
-
-for spine in ax.spines.values():
-    spine.set_visible(False)
-ax.tick_params(colors=text_secondary, width=0, length=0, left=False)
-ax.grid(axis='x', alpha=0.08, linestyle='-', linewidth=1, color='#30363d', zorder=0)
-
-ax.set_xlabel('Code Distribution (%)', fontsize=12, color=text_secondary, fontweight='500', labelpad=10)
-ax.set_ylabel('Language', fontsize=12, color=text_secondary, fontweight='500', labelpad=10)
-
-# Title card - no shadow
-title_card = FancyBboxPatch(
-    (0.15, 0.94), 0.7, 0.07,
-    boxstyle="round,pad=0.01",
-    transform=fig.transFigure,
-    facecolor=surface_color,
-    edgecolor='#30363d',
-    linewidth=1,
-    alpha=1,
-    zorder=100
-)
-fig.patches.append(title_card)
-
-fig.text(0.5, 0.985, 'Top Programming Languages',
-         fontsize=18, fontweight='500', color=text_primary,
-         ha='center', va='top', zorder=101)
-
-plt.tight_layout()
-plt.subplots_adjust(top=0.91)
-plt.savefig("./src/github_stats.png", dpi=300, bbox_inches='tight', 
-            facecolor=bg_color, edgecolor='none')
+    sorted_langs = sorted(lang_bytes.items(), key=lambda x: x[1], reverse=True)[:TOP_N]
+    total = sum(v for _, v in sorted_langs) or 1
+    return [(lang, round((val / total) * 100, 1)) for lang, val in sorted_langs]
 
 
-# ------------------- BEGIN: Optimized GitHub activity rings -------------------
+def fetch_activity_stats(username, repos, headers):
+    today = dt.datetime.now(dt.timezone.utc).date()
+    cutoff = today - dt.timedelta(days=365)
 
-import datetime as _dt
-import math as _math
-
-def _parse_commit_iso(iso_str):
-    return _dt.datetime.strptime(iso_str, "%Y-%m-%dT%H:%M:%SZ")
-
-def fetch_commit_stats(username, headers, repos_list):
     commit_days = set()
+    monthly_counts = {}
+    active_repos = set()
     total_commits = 0
     last_commit_dt = None
     last_repo = None
 
-    today = _dt.date.today()
-    streak_cutoff = today - _dt.timedelta(days=400)  # safety window
+    # Build last 12 calendar months keys (YYYY-MM)
+    months = []
+    y, m = today.year, today.month
+    for _ in range(12):
+        months.append((y, m))
+        m -= 1
+        if m == 0:
+            m = 12
+            y -= 1
+    months.reverse()
+    for ym in months:
+        monthly_counts[ym] = 0
 
-    for repo in repos_list:
-        # Skip unnecessary repos
-        if repo.get("fork") or repo.get("archived") or repo.get("disabled"):
-            continue
-
-        owner = repo["owner"]["login"]
+    for repo in repos:
         repo_name = repo["name"]
-        commits_url = f"https://api.github.com/repos/{owner}/{repo_name}/commits"
-
+        owner = repo["owner"]["login"]
+        url = f"https://api.github.com/repos/{owner}/{repo_name}/commits"
         page = 1
+
         while True:
-            params = {"author": username, "per_page": 100, "page": page}
-            r = requests.get(commits_url, headers=headers, params=params)
+            r = requests.get(
+                url,
+                headers=headers,
+                params={
+                    "author": username,
+                    "since": f"{cutoff.isoformat()}T00:00:00Z",
+                    "per_page": 100,
+                    "page": page,
+                },
+                timeout=20,
+            )
             if r.status_code != 200:
                 break
-
             commits = r.json()
             if not commits:
                 break
 
-            stop_repo = False
             for c in commits:
-                try:
-                    dt = _parse_commit_iso(c["commit"]["author"]["date"])
-                except Exception:
+                raw_date = c.get("commit", {}).get("author", {}).get("date")
+                if not raw_date:
+                    continue
+                cdt = dt.datetime.strptime(raw_date, "%Y-%m-%dT%H:%M:%SZ").replace(
+                    tzinfo=dt.timezone.utc
+                )
+                cdate = cdt.date()
+                if cdate < cutoff:
                     continue
 
-                commit_date = dt.date()
-                if commit_date < streak_cutoff:
-                    stop_repo = True
-                    break
-
-                commit_days.add(commit_date)
                 total_commits += 1
+                commit_days.add(cdate)
+                active_repos.add(repo_name)
+                ym = (cdate.year, cdate.month)
+                if ym in monthly_counts:
+                    monthly_counts[ym] += 1
 
-                if last_commit_dt is None or dt > last_commit_dt:
-                    last_commit_dt = dt
+                if last_commit_dt is None or cdt > last_commit_dt:
+                    last_commit_dt = cdt
                     last_repo = repo_name
 
-            if stop_repo or len(commits) < 100:
+            if len(commits) < 100:
                 break
-
             page += 1
 
-    return total_commits, commit_days, last_commit_dt, last_repo
+    # Compute longest streak in last 12 months
+    longest_streak = 0
+    if commit_days:
+        sorted_days = sorted(commit_days)
+        run = longest_streak = 1
+        for i in range(1, len(sorted_days)):
+            if (sorted_days[i] - sorted_days[i - 1]).days == 1:
+                run += 1
+                longest_streak = max(longest_streak, run)
+            else:
+                run = 1
 
-def compute_streaks_from_days(days_set):
-    if not days_set:
-        return 0, 0
+    month_series = [
+        (dt.date(y, m, 1).strftime("%b"), monthly_counts[(y, m)]) for y, m in months
+    ]
 
-    today = _dt.date.today()
+    return {
+        "total_commits": total_commits,
+        "active_days": len(commit_days),
+        "longest_streak": longest_streak,
+        "active_repos": len(active_repos),
+        "last_repo": last_repo or "—",
+        "last_date": last_commit_dt.strftime("%d %b %Y") if last_commit_dt else "—",
+        "monthly": month_series,
+    }
 
-    # current streak
-    cur = 0
-    d = today
-    while d in days_set:
-        cur += 1
-        d -= _dt.timedelta(days=1)
 
-    # max streak
-    sorted_days = sorted(days_set)
-    max_streak = run = 1
-    for i in range(1, len(sorted_days)):
-        if (sorted_days[i] - sorted_days[i - 1]).days == 1:
-            run += 1
-            max_streak = max(max_streak, run)
-        else:
-            run = 1
+def render_languages_svg(lang_stats, theme_name):
+    t = THEMES[theme_name]
+    w, h = 840, 176
+    bar_x, bar_y, bar_w, bar_h = 24, 58, 792, 12
 
-    return cur, max_streak
+    segments = []
+    cur_x = bar_x
+    for i, (lang, pct) in enumerate(lang_stats):
+        seg_w = (pct / 100.0) * bar_w if i < len(lang_stats) - 1 else (bar_x + bar_w - cur_x)
+        color = LANG_COLORS.get(lang, t["accent"])
+        segments.append(
+            f'<rect x="{cur_x:.2f}" y="{bar_y}" width="{max(seg_w, 0):.2f}" '
+            f'height="{bar_h}" fill="{color}"/>'
+        )
+        cur_x += seg_w
 
-# Fetch + compute
-total_commits, commit_days, last_commit_dt, last_repo = fetch_commit_stats(
-    USERNAME, headers, repos
-)
+    legend_items = []
+    col_w = 198
+    for idx, (lang, pct) in enumerate(lang_stats):
+        col = idx % 4
+        row = idx // 4
+        lx = 24 + col * col_w
+        ly = 104 + row * 32
+        color = LANG_COLORS.get(lang, t["accent"])
+        safe_lang = html.escape(lang)
+        legend_items.append(
+            f'<circle cx="{lx + 5}" cy="{ly - 4}" r="5" fill="{color}"/>'
+            f'<text x="{lx + 18}" y="{ly}" fill="{t["text"]}" font-size="13" font-weight="600">{safe_lang}</text>'
+            f'<text x="{lx + col_w - 18}" y="{ly}" fill="{t["muted"]}" font-size="12.5" text-anchor="end">{pct:.1f}%</text>'
+        )
 
-current_streak, max_streak = compute_streaks_from_days(commit_days)
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">
+  <style>
+    text {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }}
+  </style>
+  <defs>
+    <clipPath id="bar-clip">
+      <rect x="{bar_x}" y="{bar_y}" width="{bar_w}" height="{bar_h}" rx="6"/>
+    </clipPath>
+  </defs>
+  <rect x="0.5" y="0.5" width="{w - 1}" height="{h - 1}" rx="12" fill="{t["bg"]}" stroke="{t["border"]}"/>
+  <text x="24" y="34" fill="{t["text"]}" font-size="15" font-weight="600">Top Languages</text>
+  <text x="{w - 24}" y="34" fill="{t["muted"]}" font-size="12" text-anchor="end">Public repositories (excluding markup &amp; notebooks)</text>
+  <rect x="{bar_x}" y="{bar_y}" width="{bar_w}" height="{bar_h}" rx="6" fill="{t["bar_empty"]}"/>
+  <g clip-path="url(#bar-clip)">
+    {"".join(segments)}
+  </g>
+  {"".join(legend_items)}
+</svg>'''
 
-last_commit_str = (
-    last_commit_dt.strftime("%Y-%m-%d %H:%M UTC")
-    if last_commit_dt else "No commits"
-)
-last_repo_str = last_repo or "—"
 
-# ------------------- Visualization -------------------
+def render_activity_svg(stats, theme_name):
+    t = THEMES[theme_name]
+    w, h = 840, 220
 
-fig2, axs = plt.subplots(1, 3, figsize=(14, 5), dpi=100, facecolor=bg_color)
-plt.subplots_adjust(wspace=0.35)
+    last_push = html.escape(f"Last push: {stats['last_repo']} · {stats['last_date']}")
 
-def draw_donut(ax, value, label, scale_max, color):
-    shown = min(value, scale_max)
-    remainder = max(scale_max - shown, 0.0)
-
-    ax.pie(
-        [shown, remainder],
-        startangle=90,
-        counterclock=False,
-        wedgeprops=dict(width=0.36, edgecolor='none'),
-        colors=[color, surface_color],
-        normalize=True
+    kpis = [
+        (24, 92, str(stats["total_commits"]), "Commits (12m)"),
+        (210, 92, str(stats["active_days"]), "Active Days"),
+        (24, 164, f"{stats['longest_streak']}d", "Longest Streak"),
+        (210, 164, str(stats["active_repos"]), "Active Repos"),
+    ]
+    kpi_svg = "".join(
+        f'<text x="{x}" y="{y}" fill="{t["text"]}" font-size="26" font-weight="700">{val}</text>'
+        f'<text x="{x}" y="{y + 20}" fill="{t["muted"]}" font-size="12">{lbl}</text>'
+        for x, y, val, lbl in kpis
     )
 
-    ax.text(0, 0.1, f"{value}", fontsize=20, fontweight='700',
-            color=text_primary, ha='center')
-    ax.text(0, -0.2, label, fontsize=11,
-            color=text_secondary, ha='center')
+    # 12-month bar chart on right side
+    chart_x, baseline_y, max_bar_h = 442, 178, 86
+    slot_w, bar_w = 31, 18
+    max_val = max((c for _, c in stats["monthly"]), default=1) or 1
 
-    ax.set_aspect('equal')
-    ax.axis('off')
-    ax.set_facecolor(bg_color)
+    bars = []
+    for i, (month_lbl, count) in enumerate(stats["monthly"]):
+        bx = chart_x + i * slot_w
+        bh = max(4, int((count / max_val) * max_bar_h)) if count > 0 else 3
+        by = baseline_y - bh
+        fill = t["accent"] if count > 0 else t["bar_empty"]
+        opacity = "0.9" if count > 0 else "1.0"
+        bars.append(
+            f'<rect x="{bx}" y="{by}" width="{bar_w}" height="{bh}" rx="4" fill="{fill}" opacity="{opacity}"/>'
+            f'<text x="{bx + bar_w / 2:.1f}" y="{baseline_y + 18}" fill="{t["muted"]}" font-size="10.5" text-anchor="middle">{month_lbl[0]}</text>'
+        )
 
-ring_colors = [
-    get_language_color('Python', 0),
-    get_language_color('TypeScript', 1),
-    get_language_color('Go', 2)
-]
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">
+  <style>
+    text {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }}
+  </style>
+  <rect x="0.5" y="0.5" width="{w - 1}" height="{h - 1}" rx="12" fill="{t["bg"]}" stroke="{t["border"]}"/>
+  <text x="24" y="34" fill="{t["text"]}" font-size="15" font-weight="600">GitHub Activity</text>
+  <text x="{w - 24}" y="34" fill="{t["muted"]}" font-size="12" text-anchor="end">{last_push}</text>
+  <line x1="24" y1="48" x2="{w - 24}" y2="48" stroke="{t["divider"]}" stroke-width="1"/>
+  {kpi_svg}
+  <line x1="414" y1="64" x2="414" y2="196" stroke="{t["divider"]}" stroke-width="1"/>
+  <text x="{chart_x}" y="76" fill="{t["muted"]}" font-size="12" font-weight="600">Monthly Commits (12m)</text>
+  {"".join(bars)}
+</svg>'''
 
-streak_scale = max(max_streak, 30, current_streak)
-draw_donut(axs[0], current_streak, "Current streak (days)", streak_scale, ring_colors[0])
-draw_donut(axs[1], max_streak, "Longest streak (days)", streak_scale, ring_colors[1])
 
-if total_commits > 0:
-    mag = 10 ** int(_math.floor(_math.log10(total_commits)))
-    commit_scale = mag if total_commits <= mag else mag * 10
-else:
-    commit_scale = 1
+def main():
+    os.makedirs("src", exist_ok=True)
+    headers = get_headers()
+    repos = fetch_all_repos(USERNAME, headers)
+    lang_stats = fetch_language_stats(repos, headers)
+    activity_stats = fetch_activity_stats(USERNAME, repos, headers)
 
-draw_donut(axs[2], total_commits, "Total commits", commit_scale, ring_colors[2])
+    for theme in ("dark", "light"):
+        with open(f"src/github_stats_{theme}.svg", "w", encoding="utf-8") as f:
+            f.write(render_languages_svg(lang_stats, theme))
+        with open(f"src/github_activity_{theme}.svg", "w", encoding="utf-8") as f:
+            f.write(render_activity_svg(activity_stats, theme))
 
-fig2.text(
-    0.5, 0.08,
-    f"Last commit: {last_repo_str} • {last_commit_str}",
-    ha='center', fontsize=11, color=text_primary
-)
 
-title_card2 = FancyBboxPatch(
-    (0.12, 0.95), 0.76, 0.06,
-    boxstyle="round,pad=0.01",
-    transform=fig2.transFigure,
-    facecolor=surface_color,
-    edgecolor='#30363d',
-    linewidth=1
-)
-fig2.patches.append(title_card2)
-
-fig2.text(
-    0.5, 0.987, "GitHub Activity Summary",
-    fontsize=16, fontweight='600',
-    color=text_primary, ha='center', va='top'
-)
-
-plt.savefig(
-    "./src/github_activity.png",
-    dpi=300, bbox_inches='tight',
-    facecolor=bg_color, edgecolor='none'
-)
-plt.close(fig2)
-
-# ------------------- END: Optimized GitHub activity rings -------------------
+if __name__ == "__main__":
+    main()
